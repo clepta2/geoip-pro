@@ -1,0 +1,35 @@
+{
+  "name": "geoip-pro",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "API e SDK Oficial de Geolocalização, ASN Intelligence, Detecção de Datacenter, VPN, Tor e Proxies com Threat Score na borda Cloudflare Anycast (<2ms).",
+  "main": "geoip-pro.js",
+  "module": "geoip-pro.js",
+  "types": "types/index.d.ts",
+  "scripts": {
+    "test": "node test.js",
+    "deploy": "wrangler deploy",
+    "security:check": "node scripts/security-guard.js"
+  },
+  "keywords": [
+    "geoip",
+    "geolocalizacao",
+    "ip-lookup",
+    "ip-intel",
+    "vpn-detection",
+    "tor-exit-node",
+    "datacenter-ip",
+    "asn",
+    "geofencing",
+    "threat-score",
+    "cloudflare-worker",
+    "anycast",
+    "sdk"
+  ],
+  "author": "clepta2 <clepta2@gmail.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/clepta2/geoip-pro.git"
+  }
+}

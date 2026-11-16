@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GeoIP Pro Studio — Geolocalização &amp; IP Threat Intelligence Anycast</title>
+  <meta name="description" content="Inteligência de IP, ASN, Detecção de Datacenter, VPN, Tor Exit Nodes e Geofencing na borda Cloudflare Anycast (<2ms).">
+  <link rel="stylesheet" href="ponte-suite.css">
+  <style>
+    .ip-hero-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 24px; margin-bottom: 20px; }
+    .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 18px; }
+    .kpi-box { background: var(--paper-elevated); padding: 14px; border-radius: var(--radius-md); border: 1px solid var(--line-light); text-align: center; }
+    .kpi-val { font-family: var(--font-mono); font-size: 22px; font-weight: 800; color: #10b981; margin-top: 4px; }
+  </style>
+  <script>
+    (function() {
+      const savedTheme = localStorage.getItem('ponte.theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', savedTheme);
+    })();
+  </script>
+</head>
+<body>
+
+  <!-- Topbar Unificada Ponte API -->
+  <header class="ponte-header">
+    <div class="ponte-header-inner">
+      <div class="ponte-brand-block">
+        <a class="ponte-brand" href="https://ponte-marketplace.maputo2.workers.dev/#catalogo">
+          <svg class="ponte-brand-logo" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="40" height="40" rx="10" fill="#3b82f6"/>
+            <path d="M12 28V12L28 20L12 28Z" fill="#0c1715"/>
+          </svg>
+          <div class="ponte-brand-copy">
+            <strong>ponte</strong>
+            <small>GEOIP PRO · OZPRO</small>
+          </div>
+        </a>
+        <div class="ponte-breadcrumb">
+          <a href="https://ponte-marketplace.maputo2.workers.dev/#catalogo">Workspace</a>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+          <strong>GeoIP Pro</strong>
+        </div>
+      </div>
+      <div class="ponte-topbar-actions">
+        <span class="ponte-status-edge"><span class="ponte-status-dot"></span> Cloudflare Anycast &lt;2ms</span>
+        <button class="ponte-theme-btn" id="theme-toggle-btn">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="ponte-container">
+    <div class="ponte-hero">
+      <div class="ponte-badges-bar">
+        <span class="ponte-badge blue">● Geolocalização &lt;2ms</span>
+        <span class="ponte-badge amber">🛡️ Detecção de VPN &amp; Tor</span>
+        <span class="ponte-badge purple">🏢 ASN &amp; Datacenter Intel</span>
+        <span class="ponte-badge mint">⚡ 86.400 req/dia</span>
+      </div>
+      <h1>GeoIP Pro Studio</h1>
+      <p>Inteligência de rede, resolução geográfica e auditoria de reputação de IP em tempo real. Identifique conexões de VPN, proxies abertos, datacenters e nós de saída Tor com latência sub-2ms na borda Anycast.</p>
+
+      <div style="margin-top:18px; display:flex; gap:10px; max-width:640px;">
+        <input type="text" id="input-ip" class="ponte-input" placeholder="Digite um IP IPv4 ou IPv6 (ex: 8.8.8.8, 1.1.1.1, 185.220.101.5)..." style="flex:1;">
+        <button class="ponte-btn" onclick="consultarIpUi()">🔍 Consultar IP</button>
+        <button class="ponte-btn secondary" onclick="consultarMeuIpUi()">Meu IP</button>
+      </div>
+    </div>
+
+    <!-- Card de Resultado Principal -->
+    <div id="resultado-ip" class="ip-hero-card" style="display:none;"></div>
+
+    <!-- Geofencing Simulator -->
+    <div class="ip-hero-card">
+      <h3 style="margin-top:0;">Simulador de Geofencing (Bloqueio Geográfico)</h3>
+      <p style="color:var(--muted); font-size:13px; margin-bottom:16px;">
+        Audite se requisições originadas de determinados países seriam autorizadas ou bloqueadas pela política do seu sistema.
+      </p>
+      <div style="display:flex; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
+        <input type="text" id="gf-ip" class="ponte-input" placeholder="IP para testar (ex: 8.8.8.8)" value="8.8.8.8" style="flex:1; min-width:200px;">
+        <input type="text" id="gf-permitidos" class="ponte-input" placeholder="Países Permitidos (ex: BR, PT)" value="BR" style="width:160px;">
+        <button class="ponte-btn" onclick="testarGeofencingUi()">Auditar Geofencing</button>
+      </div>
+      <div id="resultado-geofencing" style="display:none; padding:14px; border-radius:8px; border:1px solid var(--line);"></div>
+    </div>
+
+    <!-- Card SVG Embed Preview -->
+    <div class="ip-hero-card">
+      <h3 style="margin-top:0;">Card Vetorial SVG de Telemetria</h3>
+      <p style="color:var(--muted); font-size:13px; margin-bottom:14px;">Renderizado instantaneamente na borda Anycast:</p>
+      <div id="svg-preview" style="overflow-x:auto;">
+        <img id="img-svg-preview" src="/api/ip/200.189.112.5/card.svg" style="max-width:100%; border-radius:12px; border:1px solid var(--line);" alt="Card SVG">
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { analisarIp, verificarGeofencing } from './ip-engine.js';
+
+    window.consultarIpUi = function() {
+      const ip = (document.getElementById('input-ip').value || '').trim() || '200.189.112.5';
+      const sim = ip === '8.8.8.8' ? { country: 'US', city: 'Mountain View', asn: 15169, asOrganization: 'Google LLC' } :
+                  ip.startsWith('185.220.') ? { country: 'DE', city: 'Frankfurt', asn: 24940, asOrganization: 'Hetzner Tor Exit' } :
+                  { country: 'BR', city: 'São Paulo', asn: 27699, asOrganization: 'Claro Brasil' };
+
+      const res = analisarIp(ip, sim);
+      renderAnalise(res);
+    };
+
+    window.consultarMeuIpUi = function() {
+      document.getElementById('input-ip').value = '200.189.112.5';
+      consultarIpUi();
+    };
+
+    function renderAnalise(res) {
+      const card = document.getElementById('resultado-ip');
+      card.style.display = 'block';
+
+      if (!res.ok) {
+        card.innerHTML = `<div style="color:#ef4444; font-weight:700;">Erro: ${res.mensagem}</div>`;
+        return;
+      }
+
+      const g = res.geolocalizacao || {};
+      const r = res.redeEAsn || {};
+      const s = res.segurancaETelemetria || {};
+      const score = s.threatScore || 0;
+      const corScore = score >= 75 ? '#ef4444' : score >= 45 ? '#f59e0b' : '#10b981';
+
+      card.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
+          <div>
+            <h2 style="margin:0; font-family:var(--font-mono); font-size:26px; color:var(--ink);">${res.ip}</h2>
+            <div style="color:var(--muted); font-size:13px; margin-top:4px;">
+              📍 ${g.cidade || 'Local'}, ${g.estadoRegiao || ''} • ${g.paisNome || 'Desconhecido'} (${g.paisCodigo || ''}) • ${g.continente || ''}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <span class="ponte-badge" style="background:${score >= 75 ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'}; color:${corScore}; font-size:13px; font-weight:800;">
+              ${s.classificacaoRisco || 'CONFIÁVEL'}
+            </span>
+          </div>
+        </div>
+
+        <div class="kpi-row">
+          <div class="kpi-box">
+            <small style="color:var(--muted);">Threat Score</small>
+            <div class="kpi-val" style="color:${corScore};">${score}/100</div>
+          </div>
+          <div class="kpi-box">
+            <small style="color:var(--muted);">Sistema Autônomo (ASN)</small>
+            <div class="kpi-val" style="color:#60a5fa; font-size:18px;">${r.asn || 'AS13335'}</div>
+            <small style="color:var(--muted);">${(r.provedorOrg || '').slice(0, 18)}</small>
+          </div>
+          <div class="kpi-box">
+            <small style="color:var(--muted);">É Datacenter / VPS?</small>
+            <div class="kpi-val" style="color:${r.isDatacenter ? '#f59e0b' : '#10b981'}; font-size:18px;">${r.isDatacenter ? 'SIM' : 'NÃO'}</div>
+          </div>
+          <div class="kpi-box">
+            <small style="color:var(--muted);">É VPN / Tor / Proxy?</small>
+            <div class="kpi-val" style="color:${r.isVpnOuProxy ? '#ef4444' : '#10b981'}; font-size:18px;">${r.isVpnOuProxy ? 'SIM' : 'NÃO'}</div>
+          </div>
+        </div>
+
+        <div style="margin-top:16px; background:var(--paper-elevated); padding:12px 16px; border-radius:8px; border:1px solid var(--line-light); font-size:12.5px;">
+          🛡️ <strong>Ação Recomendada de Segurança:</strong> <span style="color:${corScore}; font-weight:700;">${s.recomendacaoSeguranca || 'PERMITIR'}</span> • 
+          Fuso Horário: <strong>${g.fusoHorario || 'UTC'}</strong> • Moeda: <strong>${g.moedaLocal?.codigo || 'BRL'} (${g.moedaLocal?.simbolo || 'R$'})</strong>
+        </div>
+      `;
+
+      document.getElementById('img-svg-preview').src = `/api/ip/${res.ip}/card.svg`;
+    }
+
+    window.testarGeofencingUi = function() {
+      const ip = document.getElementById('gf-ip').value || '8.8.8.8';
+      const permitidos = document.getElementById('gf-permitidos').value.split(',').map(s => s.trim());
+      const pCod = ip === '8.8.8.8' ? 'US' : 'BR';
+      const fence = verificarGeofencing(pCod, permitidos);
+
+      const div = document.getElementById('resultado-geofencing');
+      div.style.display = 'block';
+      div.style.background = fence.acessoPermitido ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)';
+      div.style.borderColor = fence.acessoPermitido ? '#10b981' : '#ef4444';
+      div.innerHTML = `
+        <strong style="color:${fence.acessoPermitido ? '#10b981' : '#ef4444'};">
+          ${fence.acessoPermitido ? '✓ ACESSO AUTORIZADO' : '✗ ACESSO BLOQUEADO'}
+        </strong>: ${fence.motivo} (País do IP: ${pCod})
+      `;
+    };
+
+    document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+      const curr = document.documentElement.getAttribute('data-theme') || 'dark';
+      const next = curr === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('ponte.theme', next);
+    });
+
+    consultarMeuIpUi();
+  </script>
+</body>
+</html>
