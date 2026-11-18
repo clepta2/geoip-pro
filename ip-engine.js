@@ -1,299 +1,370 @@
 /**
- * ip-engine.js
- * Motor Soberano de Geolocalização, ASN Intelligence & Detecção de VPN/Tor/Datacenter
- * GeoIP Pro API Anycast (<2ms)
- * 
+ * ip-engine.js — Funções puras e testáveis do GeoIP Pro.
+ *
+ * Nenhum dado fixo de geolocalização, ASN, reputação ou rede mora aqui.
+ * A única fonte de geolocalização é `request.cf` do Cloudflare Workers
+ * (IncomingRequestCfProperties), que descreve o IP do próprio cliente.
+ *
+ * @see https://developers.cloudflare.com/workers/runtime-apis/request/
  * @license MIT
- * @see https://github.com/clepta2/geoip-pro
  */
 
-export const ASNS_DATABASE = {
-  // Datacenters e Nuvem Pública
-  'AS16509': { nome: 'Amazon.com / AWS', tipo: 'datacenter', pais: 'US', risco: 65 },
-  'AS14618': { nome: 'Amazon AWS EC2', tipo: 'datacenter', pais: 'US', risco: 65 },
-  'AS15169': { nome: 'Google LLC', tipo: 'datacenter', pais: 'US', risco: 50 },
-  'AS8075': { nome: 'Microsoft Corporation / Azure', tipo: 'datacenter', pais: 'US', risco: 60 },
-  'AS14061': { nome: 'DigitalOcean, LLC', tipo: 'datacenter', pais: 'US', risco: 75 },
-  'AS24940': { nome: 'Hetzner Online GmbH', tipo: 'datacenter', pais: 'DE', risco: 80 },
-  'AS16276': { nome: 'OVH SAS', tipo: 'datacenter', pais: 'FR', risco: 75 },
-  'AS63949': { nome: 'Linode, LLC / Akamai', tipo: 'datacenter', pais: 'US', risco: 70 },
-  'AS13335': { nome: 'Cloudflare, Inc.', tipo: 'cdn_edge', pais: 'US', risco: 15 },
-  'AS20940': { nome: 'Akamai Technologies', tipo: 'cdn_edge', pais: 'US', risco: 20 },
+export const FONTE_CLOUDFLARE = 'Cloudflare request.cf';
 
-  // Provedores Residenciais & Móveis (Brasil)
-  'AS27699': { nome: 'Claro Brasil / NET Residencial', tipo: 'residencial', pais: 'BR', cidade: 'São Paulo', risco: 5 },
-  'AS18881': { nome: 'Telefônica Brasil / Vivo Fibra', tipo: 'residencial', pais: 'BR', cidade: 'São Paulo', risco: 5 },
-  'AS28573': { nome: 'Claro S.A. Móvel 4G/5G', tipo: 'movel', pais: 'BR', cidade: 'Rio de Janeiro', risco: 5 },
-  'AS26615': { nome: 'TIM Brasil Móvel', tipo: 'movel', pais: 'BR', cidade: 'Rio de Janeiro', risco: 5 },
-  'AS28329': { nome: 'Oi Telecomunicações', tipo: 'residencial', pais: 'BR', cidade: 'Belo Horizonte', risco: 10 },
-  'AS53006': { nome: 'Algar Telecom', tipo: 'residencial', pais: 'BR', cidade: 'Uberlândia', risco: 10 },
-  'AS28594': { nome: 'Brisanet Telecomunicações', tipo: 'residencial', pais: 'BR', cidade: 'Fortaleza', risco: 5 },
+export const AVISO_PRECISAO =
+  'Geolocalização por IP é uma estimativa, não uma ciência exata: nada vincula um endereço IP a um local físico. ' +
+  'A Cloudflare não garante precisão nem oferece SLA de precisão ou de atualização desses dados. ' +
+  'Não use como único sinal em casos críticos ou de conformidade (ex.: restrições por estado/região).';
 
-  // Provedores Internacionais Conhecidos
-  'AS7922': { nome: 'Comcast Cable Communications', tipo: 'residencial', pais: 'US', cidade: 'Filadélfia', risco: 10 },
-  'AS7018': { nome: 'AT&T Services, Inc.', tipo: 'residencial', pais: 'US', cidade: 'Dallas', risco: 10 },
-  'AS3320': { nome: 'Deutsche Telekom AG', tipo: 'residencial', pais: 'DE', cidade: 'Frankfurt', risco: 5 },
-  'AS12322': { nome: 'Free SAS', tipo: 'residencial', pais: 'FR', cidade: 'Paris', risco: 5 },
-  'AS2860': { nome: 'NOS Comunicações', tipo: 'residencial', pais: 'PT', cidade: 'Lisboa', risco: 5 }
-};
+export const MAX_PAISES_POR_LISTA = 50;
 
-export const TOR_EXIT_NODES = new Set([
-  '185.220.101.5', '185.220.101.6', '185.220.101.7', '185.220.102.8',
-  '198.98.56.12', '109.70.100.25', '171.25.193.20', '195.176.3.23'
-]);
+const REGEX_PAIS_ISO2 = /^[A-Z]{2}$/;
 
-export const PAISES_INFO = {
-  'BR': { nome: 'Brasil', nomeIngles: 'Brazil', continente: 'América do Sul', codigoContinente: 'SA', moeda: 'BRL', simboloMoeda: 'R$', fusoHorarioPadrao: 'America/Sao_Paulo', dddDDI: '+55' },
-  'US': { nome: 'Estados Unidos', nomeIngles: 'United States', continente: 'América do Norte', codigoContinente: 'NA', moeda: 'USD', simboloMoeda: '$', fusoHorarioPadrao: 'America/New_York', dddDDI: '+1' },
-  'PT': { nome: 'Portugal', nomeIngles: 'Portugal', continente: 'Europa', codigoContinente: 'EU', moeda: 'EUR', simboloMoeda: '€', fusoHorarioPadrao: 'Europe/Lisbon', dddDDI: '+351' },
-  'DE': { nome: 'Alemanha', nomeIngles: 'Germany', continente: 'Europa', codigoContinente: 'EU', moeda: 'EUR', simboloMoeda: '€', fusoHorarioPadrao: 'Europe/Berlin', dddDDI: '+49' },
-  'GB': { nome: 'Reino Unido', nomeIngles: 'United Kingdom', continente: 'Europa', codigoContinente: 'EU', moeda: 'GBP', simboloMoeda: '£', fusoHorarioPadrao: 'Europe/London', dddDDI: '+44' },
-  'FR': { nome: 'França', nomeIngles: 'France', continente: 'Europa', codigoContinente: 'EU', moeda: 'EUR', simboloMoeda: '€', fusoHorarioPadrao: 'Europe/Paris', dddDDI: '+33' },
-  'AR': { nome: 'Argentina', nomeIngles: 'Argentina', continente: 'América do Sul', codigoContinente: 'SA', moeda: 'ARS', simboloMoeda: '$', fusoHorarioPadrao: 'America/Argentina/Buenos_Aires', dddDDI: '+54' },
-  'ES': { nome: 'Espanha', nomeIngles: 'Spain', continente: 'Europa', codigoContinente: 'EU', moeda: 'EUR', simboloMoeda: '€', fusoHorarioPadrao: 'Europe/Madrid', dddDDI: '+34' },
-  'CA': { nome: 'Canadá', nomeIngles: 'Canada', continente: 'América do Norte', codigoContinente: 'NA', moeda: 'CAD', simboloMoeda: 'C$', fusoHorarioPadrao: 'America/Toronto', dddDDI: '+1' }
-};
+// ---------------------------------------------------------------------------
+// Parsing e validação de IP
+// ---------------------------------------------------------------------------
 
-/**
- * Valida sintaxe IPv4 ou IPv6
- */
-export function validarIp(ip) {
-  const clean = String(ip || '').trim();
-  const isIpv4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(clean);
-  if (isIpv4) {
-    const parts = clean.split('.').map(Number);
-    const valid = parts.every(p => p >= 0 && p <= 255);
-    return { valido: valid, versao: 'IPv4', ip: clean };
+/** Retorna [a, b, c, d] ou null. Só decimal 0–255, sem zero à esquerda. */
+function parseIpv4(texto) {
+  if (typeof texto !== 'string') return null;
+  const partes = texto.split('.');
+  if (partes.length !== 4) return null;
+  const octetos = [];
+  for (const p of partes) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(p)) return null;
+    const n = Number(p);
+    if (n > 255) return null;
+    octetos.push(n);
+  }
+  return octetos;
+}
+
+/** Retorna array de 8 grupos de 16 bits ou null. Aceita `::` e sufixo IPv4. */
+function parseIpv6(texto) {
+  if (typeof texto !== 'string' || texto.length < 2 || texto.length > 45) return null;
+  if (!texto.includes(':')) return null;
+  if (/[^0-9a-fA-F:.]/.test(texto)) return null;
+
+  let t = texto;
+  const ultimoDoisPontos = t.lastIndexOf(':');
+  const sufixo = t.slice(ultimoDoisPontos + 1);
+  if (sufixo.includes('.')) {
+    const v4 = parseIpv4(sufixo);
+    if (!v4) return null;
+    t = `${t.slice(0, ultimoDoisPontos + 1)}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`;
   }
 
-  const isIpv6 = /^([0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}$/.test(clean) || clean === '::1';
-  if (isIpv6) {
-    return { valido: true, versao: 'IPv6', ip: clean.toLowerCase() };
-  }
+  if (t.includes(':::')) return null;
+  const metades = t.split('::');
+  if (metades.length > 2) return null;
 
-  return { valido: false, versao: null, ip: clean };
+  const ler = (s) => (s === '' ? [] : s.split(':'));
+  const cabeca = ler(metades[0]);
+  const cauda = metades.length === 2 ? ler(metades[1]) : [];
+  const grupos = [...cabeca, ...cauda];
+  if (!grupos.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return null;
+
+  if (metades.length === 1) {
+    return grupos.length === 8 ? grupos.map((g) => parseInt(g, 16)) : null;
+  }
+  if (grupos.length > 7) return null;
+  const zeros = new Array(8 - grupos.length).fill('0');
+  return [...cabeca, ...zeros, ...cauda].map((g) => parseInt(g, 16));
 }
 
 /**
- * Detecta se o IP é privado, loopback ou reservado (Bogon IP)
+ * Valida um endereço IPv4 ou IPv6 (sem espaços, sem zona `%`, sem máscara).
+ * @returns {{valido: boolean, versao: 'IPv4'|'IPv6'|null}}
  */
-export function isIpPrivadoOuBogon(ip) {
-  const clean = String(ip || '').trim();
-  if (clean === '127.0.0.1' || clean === 'localhost' || clean === '::1') return true;
+export function validarIp(ip) {
+  if (parseIpv4(ip)) return { valido: true, versao: 'IPv4' };
+  if (parseIpv6(ip)) return { valido: true, versao: 'IPv6' };
+  return { valido: false, versao: null };
+}
 
-  // Faixas privadas RFC 1918
-  if (/^10\./.test(clean)) return true;
-  if (/^192\.168\./.test(clean)) return true;
-  if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(clean)) return true;
-  if (/^169\.254\./.test(clean)) return true; // Link-local
-  if (/^100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\./.test(clean)) return true; // CGNAT RFC 6598
+/**
+ * Chave canônica para comparar dois IPs (IPv6 em formas diferentes e
+ * IPv4-mapeado equivalem ao mesmo endereço). null se inválido.
+ */
+export function chaveIp(ip) {
+  const v4 = parseIpv4(ip);
+  if (v4) return `v4:${v4.join('.')}`;
+  const v6 = parseIpv6(ip);
+  if (!v6) return null;
+  if (v6.slice(0, 5).every((g) => g === 0) && v6[5] === 0xffff) {
+    return `v4:${v6[6] >> 8}.${v6[6] & 255}.${v6[7] >> 8}.${v6[7] & 255}`;
+  }
+  return `v6:${v6.map((g) => g.toString(16)).join(':')}`;
+}
 
+function ipv4PrivadoOuBogon([a, b, c]) {
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // RFC 1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT RFC 6598
+  if (a === 127) return true; // loopback
+  if (a === 169 && b === 254) return true; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+  if (a === 192 && b === 168) return true; // RFC 1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 e documentação 192.0.2.0/24
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return true; // documentação
+  if (a === 203 && b === 0 && c === 113) return true; // documentação
+  if (a >= 224) return true; // multicast e reservado (inclui broadcast)
   return false;
 }
 
 /**
- * Resolve Geolocalização e Inteligência de Ameaças do IP
+ * Cálculo determinístico sobre o endereço: privado, loopback, link-local,
+ * CGNAT, documentação, multicast ou reservado.
+ * @returns {boolean|null} null quando o IP é inválido.
  */
-export function analisarIp(ipInput, cfHeaders = {}) {
-  const val = validarIp(ipInput);
-  if (!val.valido) {
-    return {
-      ok: false,
-      erro: 'IP_INVALIDO',
-      mensagem: `O endereço "${ipInput}" não é um IPv4 ou IPv6 válido.`
-    };
+export function isIpPrivadoOuBogon(ip) {
+  const v4 = parseIpv4(ip);
+  if (v4) return ipv4PrivadoOuBogon(v4);
+
+  const g = parseIpv6(ip);
+  if (!g) return null;
+
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return ipv4PrivadoOuBogon([g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255]);
   }
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] <= 1) return true; // :: e ::1
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // ULA fc00::/7
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  if ((g[0] & 0xff00) === 0xff00) return true; // multicast ff00::/8
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // documentação 2001:db8::/32
+  return false;
+}
 
-  const ip = val.ip;
-  const isBogon = isIpPrivadoOuBogon(ip);
+// ---------------------------------------------------------------------------
+// Países (nome vem da plataforma via Intl, não de tabela própria)
+// ---------------------------------------------------------------------------
 
-  if (isBogon) {
-    return {
-      ok: true,
-      ip,
-      versao: val.versao,
-      tipoRede: 'REDE_PRIVADA_RESERVADA (BOGON)',
-      pais: 'Localhost / Rede Local',
-      cidade: 'Localhost',
-      isPrivadoOuBogon: true,
-      isDatacenter: false,
-      isVpn: false,
-      isTor: false,
-      threatScore: 0,
-      classificacaoRisco: 'SEGURO_LOCAL',
-      recomendacaoSeguranca: 'PERMITIR'
-    };
+let nomesRegiao;
+function obterNomesRegiao() {
+  if (nomesRegiao === undefined) {
+    try {
+      nomesRegiao = new Intl.DisplayNames(['pt-BR'], { type: 'region' });
+    } catch (_) {
+      nomesRegiao = null;
+    }
   }
+  return nomesRegiao;
+}
 
-  // Extração de telemetria Anycast dos cabeçalhos da Cloudflare Edge
-  const paisCodigo = (cfHeaders.country || 'BR').toUpperCase();
-  const cidade = cfHeaders.city || (paisCodigo === 'BR' ? 'São Paulo' : 'Ashburn');
-  const regiao = cfHeaders.region || (paisCodigo === 'BR' ? 'SP' : 'VA');
-  const latitude = parseFloat(cfHeaders.latitude || (paisCodigo === 'BR' ? -23.5505 : 39.0438));
-  const longitude = parseFloat(cfHeaders.longitude || (paisCodigo === 'BR' ? -46.6333 : -77.4874));
-  const asnCodigo = cfHeaders.asn ? `AS${cfHeaders.asn}` : 'AS13335';
-  const asOrg = cfHeaders.asOrganization || 'Cloudflare, Inc.';
-
-  const infoAsn = ASNS_DATABASE[asnCodigo] || {
-    nome: asOrg,
-    tipo: /amazon|google|azure|digitalocean|hetzner|ovh|linode/i.test(asOrg) ? 'datacenter' : 'residencial',
-    risco: /amazon|google|azure|digitalocean|hetzner|ovh|linode/i.test(asOrg) ? 70 : 10
-  };
-
-  const isTor = TOR_EXIT_NODES.has(ip) || /tor-exit/i.test(asOrg);
-  const isDatacenter = infoAsn.tipo === 'datacenter';
-  const isVpn = isTor || /vpn|mullvad|nordvpn|expressvpn|surfshark|proton/i.test(asOrg) || (isDatacenter && ip !== '1.1.1.1' && ip !== '8.8.8.8');
-  const isBotOrCrawler = /googlebot|bingbot|yandex|duckduckbot/i.test(asOrg);
-
-  // Cálculo de Risco (0 a 100)
-  let score = 5;
-  if (isTor) score += 85;
-  else if (isVpn) score += 60;
-  else if (isDatacenter) score += 45;
-
-  if (isBotOrCrawler) score = 15;
-  const threatScore = Math.min(100, Math.max(0, score));
-
-  let classificacao = 'BAIXO_RISCO (RESIDENCIAL)';
-  let recomendacao = 'PERMITIR';
-
-  if (threatScore >= 75) {
-    classificacao = 'ALTO_RISCO (ANÔNIMO / TOR / PROXY)';
-    recomendacao = 'BLOQUEAR_OU_TURNSTILE_CAPTCHA';
-  } else if (threatScore >= 45) {
-    classificacao = 'MODERADO (NUVEM / DATACENTER / VPN)';
-    recomendacao = 'DESAFIO_INTERATIVO_TURNSTILE';
+/** Nome do país em pt-BR via Intl.DisplayNames; cai para o próprio código. */
+export function nomePais(codigo) {
+  if (typeof codigo !== 'string' || !REGEX_PAIS_ISO2.test(codigo)) return null;
+  try {
+    const nomes = obterNomesRegiao();
+    const nome = nomes ? nomes.of(codigo) : null;
+    return typeof nome === 'string' && nome ? nome : codigo;
+  } catch (_) {
+    return codigo;
   }
+}
 
-  const pInfo = PAISES_INFO[paisCodigo] || PAISES_INFO['BR'];
+// ---------------------------------------------------------------------------
+// request.cf → resposta
+// ---------------------------------------------------------------------------
+
+function texto(valor) {
+  return typeof valor === 'string' && valor.trim() !== '' ? valor : null;
+}
+
+// cf entrega latitude/longitude como string; Number('') e Number(null) dariam 0.
+function coordenada(valor, limite) {
+  if (typeof valor !== 'string' && typeof valor !== 'number') return null;
+  if (typeof valor === 'string' && valor.trim() === '') return null;
+  const n = Number(valor);
+  return Number.isFinite(n) && Math.abs(n) <= limite ? n : null;
+}
+
+function asnTexto(valor) {
+  return typeof valor === 'number' && Number.isInteger(valor) && valor >= 0 ? `AS${valor}` : null;
+}
+
+/** 'XX' = sem dado de país; 'T1' = rede Tor (documentado pela Cloudflare). */
+export function classificarPaisCf(country) {
+  if (typeof country !== 'string' || country.trim() === '') return { codigo: null, bruto: null, isTor: null };
+  if (country === 'T1') return { codigo: null, bruto: 'T1', isTor: true };
+  if (country === 'XX') return { codigo: null, bruto: 'XX', isTor: null };
+  if (REGEX_PAIS_ISO2.test(country)) return { codigo: country, bruto: country, isTor: false };
+  return { codigo: null, bruto: country, isTor: null };
+}
+
+/**
+ * Monta a resposta de geolocalização do cliente a partir de `request.cf`.
+ * Campos ausentes ou nulos saem `null`; nada é preenchido por padrão.
+ * @param {object} cf  request.cf
+ * @param {string|null} ipCliente  cabeçalho cf-connecting-ip
+ */
+export function montarGeolocalizacaoCf(cf, ipCliente) {
+  const c = cf && typeof cf === 'object' ? cf : {};
+  const ipInfo = typeof ipCliente === 'string' ? validarIp(ipCliente) : { valido: false, versao: null };
+  const pais = classificarPaisCf(c.country);
 
   return {
-    ok: true,
-    ip,
-    versao: val.versao,
+    ip: ipInfo.valido ? ipCliente : null,
+    versao: ipInfo.versao,
+    isPrivadoOuBogon: ipInfo.valido ? isIpPrivadoOuBogon(ipCliente) : null,
     geolocalizacao: {
-      paisCodigo: paisCodigo,
-      paisNome: pInfo.nome,
-      continente: pInfo.continente,
-      estadoRegiao: regiao,
-      cidade: cidade,
-      coordenadas: {
-        latitude: Number(latitude.toFixed(4)),
-        longitude: Number(longitude.toFixed(4))
-      },
-      fusoHorario: pInfo.fusoHorarioPadrao,
-      moedaLocal: {
-        codigo: pInfo.moeda,
-        simbolo: pInfo.simboloMoeda
-      },
-      ddi: pInfo.dddDDI
+      paisCodigo: pais.codigo,
+      paisNome: nomePais(pais.codigo),
+      continente: texto(c.continent),
+      regiao: texto(c.region),
+      regiaoCodigo: texto(c.regionCode),
+      cidade: texto(c.city),
+      codigoPostal: texto(c.postalCode),
+      latitude: coordenada(c.latitude, 90),
+      longitude: coordenada(c.longitude, 180),
+      fusoHorario: texto(c.timezone),
+      ueMembro: c.isEUCountry === '1' ? true : null
     },
-    redeEAsn: {
-      asn: asnCodigo,
-      provedorOrg: infoAsn.nome,
-      tipoRede: infoAsn.tipo,
-      isDatacenter,
-      isVpnOuProxy: isVpn,
-      isTorExitNode: isTor,
-      isCrawlerLegitimo: isBotOrCrawler
+    rede: {
+      asn: asnTexto(c.asn),
+      organizacao: texto(c.asOrganization)
     },
-    segurancaETelemetria: {
-      threatScore,
-      classificacaoRisco: classificacao,
-      recomendacaoSeguranca: recomendacao,
-      reputacao: threatScore <= 20 ? 'EXCELENTE' : threatScore <= 50 ? 'REGULAR' : 'SUSPEITA'
-    }
+    cloudflare: {
+      colo: texto(c.colo),
+      codigoPaisBruto: pais.bruto
+    },
+    isTor: pais.isTor,
+    fonte: FONTE_CLOUDFLARE,
+    avisoPrecisao: AVISO_PRECISAO
   };
 }
 
+// ---------------------------------------------------------------------------
+// Geofencing (somente sobre o país do cliente vindo do cf)
+// ---------------------------------------------------------------------------
+
 /**
- * Validação de Geofencing (Controle de Acesso por Países)
+ * Valida uma lista de países ISO-2 maiúsculos (array ou string separada por vírgula).
+ * @returns {{ok: true, lista: string[]} | {ok: false, mensagem: string}}
  */
-export function verificarGeofencing(paisCodigo, paisesPermitidos = [], paisesBloqueados = []) {
-  const p = String(paisCodigo || '').toUpperCase();
-  const permitidos = (paisesPermitidos || []).map(c => c.toUpperCase());
-  const bloqueados = (paisesBloqueados || []).map(c => c.toUpperCase());
+export function validarListaPaises(valor, nomeCampo = 'lista') {
+  if (valor === undefined || valor === null) return { ok: true, lista: [] };
 
-  if (bloqueados.length > 0 && bloqueados.includes(p)) {
-    return { acessoPermitido: false, motivo: `País "${p}" listado na política de bloqueio geográfico.` };
+  let itens;
+  if (Array.isArray(valor)) {
+    itens = valor;
+  } else if (typeof valor === 'string') {
+    itens = valor.trim() === '' ? [] : valor.split(',');
+  } else {
+    return { ok: false, mensagem: `"${nomeCampo}" deve ser um array ou texto separado por vírgulas de códigos ISO-2 maiúsculos.` };
   }
 
-  if (permitidos.length > 0 && !permitidos.includes(p)) {
-    return { acessoPermitido: false, motivo: `País "${p}" não está na lista de permissão geográfica.` };
+  if (itens.length > MAX_PAISES_POR_LISTA) {
+    return { ok: false, mensagem: `"${nomeCampo}" aceita no máximo ${MAX_PAISES_POR_LISTA} países.` };
   }
 
-  return { acessoPermitido: true, motivo: `Acesso autorizado para o país "${p}".` };
+  const lista = [];
+  for (const item of itens) {
+    const codigo = typeof item === 'string' ? item.trim() : item;
+    if (typeof codigo !== 'string' || !REGEX_PAIS_ISO2.test(codigo)) {
+      return { ok: false, mensagem: `"${nomeCampo}" contém valor inválido; use códigos ISO-2 maiúsculos (ex.: BR).` };
+    }
+    if (!lista.includes(codigo)) lista.push(codigo);
+  }
+  return { ok: true, lista };
 }
 
 /**
- * Renderiza Card Vetorial SVG com Telemetria de IP
+ * @param {string|null} paisCf  `request.cf.country` bruto (inclui 'XX' e 'T1')
+ * @returns {{decisao: 'PERMITIDO'|'NEGADO'|'INDETERMINADO', acessoPermitido: boolean|null, motivo: string, paisCodigo: string|null, isTor: boolean|null}}
  */
-export function renderIpCardSvg(analise) {
-  const g = analise.geolocalizacao || {};
-  const s = analise.segurancaETelemetria || {};
-  const r = analise.redeEAsn || {};
-  const score = s.threatScore || 5;
-  const corRisco = score >= 75 ? '#ef4444' : score >= 45 ? '#f59e0b' : '#10b981';
+export function verificarGeofencing(paisCf, permitidos = [], bloqueados = []) {
+  const pais = classificarPaisCf(paisCf);
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 340" width="680" height="340">
-  <defs>
-    <linearGradient id="ipBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0a1224"/>
-      <stop offset="100%" stop-color="#020617"/>
-    </linearGradient>
-  </defs>
+  if (pais.isTor === true) {
+    return {
+      decisao: 'INDETERMINADO',
+      acessoPermitido: null,
+      motivo: 'Cliente na rede Tor (country=T1): o país real não é conhecido, então o geofencing não decide.',
+      paisCodigo: null,
+      isTor: true
+    };
+  }
+  if (!pais.codigo) {
+    return {
+      decisao: 'INDETERMINADO',
+      acessoPermitido: null,
+      motivo: 'A Cloudflare não informou o país deste cliente (ausente, nulo ou XX); o geofencing não decide.',
+      paisCodigo: null,
+      isTor: pais.isTor
+    };
+  }
 
-  <rect width="680" height="340" rx="16" fill="url(#ipBg)" stroke="#1e293b" stroke-width="1.5"/>
+  const montar = (decisao, acessoPermitido, motivo) => ({
+    decisao,
+    acessoPermitido,
+    motivo,
+    paisCodigo: pais.codigo,
+    isTor: false
+  });
 
-  <!-- Topo -->
-  <text x="36" y="38" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#a3e635" letter-spacing="1">
-    GEOIP PRO ANYCAST • INTELLIGENCE &amp; THREAT TELEMETRY
-  </text>
-  <text x="644" y="38" text-anchor="end" font-family="system-ui, sans-serif" font-size="12" font-weight="600" fill="#94a3b8">
-    Latência &lt;2ms Edge RAM
-  </text>
+  if (bloqueados.includes(pais.codigo)) {
+    return montar('NEGADO', false, `País "${pais.codigo}" está na lista de bloqueados.`);
+  }
+  if (permitidos.length > 0 && !permitidos.includes(pais.codigo)) {
+    return montar('NEGADO', false, `País "${pais.codigo}" não está na lista de permitidos.`);
+  }
+  return montar(
+    'PERMITIDO',
+    true,
+    permitidos.length > 0
+      ? `País "${pais.codigo}" está na lista de permitidos.`
+      : `País "${pais.codigo}" não está bloqueado e nenhuma lista de permitidos foi informada.`
+  );
+}
 
-  <!-- IP Principal -->
-  <text x="36" y="80" font-family="ui-monospace, monospace" font-size="28" font-weight="900" fill="#f8fafc">
-    ${analise.ip}
-  </text>
-  <text x="36" y="104" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">
-    ${g.cidade || 'São Paulo'}, ${g.estadoRegiao || 'SP'} • ${g.paisNome || 'Brasil'} (${g.paisCodigo || 'BR'}) • ${g.continente || 'América do Sul'}
-  </text>
+// ---------------------------------------------------------------------------
+// Card SVG
+// ---------------------------------------------------------------------------
 
-  <!-- Três Cards de Telemetria -->
-  <g transform="translate(36, 130)">
-    <!-- Threat Score -->
-    <rect width="180" height="110" rx="12" fill="#0f172a" stroke="${corRisco}" stroke-width="2"/>
-    <text x="90" y="28" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="800" fill="${corRisco}">THREAT SCORE</text>
-    <text x="90" y="68" text-anchor="middle" font-family="ui-monospace, monospace" font-size="34" font-weight="900" fill="${corRisco}">${score}/100</text>
-    <text x="90" y="94" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="${corRisco}">${s.reputacao || 'EXCELENTE'}</text>
+/** Escapa texto para XML e remove caracteres de controle inválidos em XML 1.0. */
+export function escaparXml(valor) {
+  return String(valor)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
-    <!-- ASN & Provedor -->
-    <g transform="translate(200, 0)">
-      <rect width="215" height="110" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
-      <text x="20" y="28" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#94a3b8">SISTEMA AUTÔNOMO (ASN)</text>
-      <text x="20" y="58" font-family="ui-monospace, monospace" font-size="18" font-weight="800" fill="#60a5fa">${r.asn || 'AS13335'}</text>
-      <text x="20" y="80" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#f8fafc">${(r.provedorOrg || 'Cloudflare').slice(0, 24)}</text>
-      <text x="20" y="96" font-family="system-ui, sans-serif" font-size="11" fill="#64748b">Tipo: ${r.tipoRede || 'Residencial'}</text>
-    </g>
+function campoSvg(valor, max = 40) {
+  if (valor === null || valor === undefined || valor === '') return '—';
+  const s = String(valor);
+  return escaparXml(s.length > max ? `${s.slice(0, max - 1)}…` : s);
+}
 
-    <!-- Sinais de Segurança -->
-    <g transform="translate(435, 0)">
-      <rect width="173" height="110" rx="12" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
-      <text x="18" y="28" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#94a3b8">CLASSIFICAÇÃO</text>
-      <text x="18" y="52" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="${r.isDatacenter ? '#f59e0b' : '#10b981'}">• Datacenter: ${r.isDatacenter ? 'SIM' : 'NÃO'}</text>
-      <text x="18" y="72" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="${r.isVpnOuProxy ? '#ef4444' : '#10b981'}">• VPN / Proxy: ${r.isVpnOuProxy ? 'SIM' : 'NÃO'}</text>
-      <text x="18" y="92" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="${r.isTorExitNode ? '#ef4444' : '#10b981'}">• Rede Tor: ${r.isTorExitNode ? 'SIM' : 'NÃO'}</text>
-    </g>
+/** Renderiza o card do próprio cliente. Todo valor vindo do cf é escapado. */
+export function renderIpCardSvg(dados) {
+  const d = dados || {};
+  const g = d.geolocalizacao || {};
+  const r = d.rede || {};
+  const cf = d.cloudflare || {};
+
+  const local = [g.cidade, g.regiao, g.paisNome].filter(Boolean).join(', ');
+  const coords = g.latitude != null && g.longitude != null ? `${g.latitude}, ${g.longitude}` : null;
+  const tor = d.isTor === true ? 'SIM (country=T1)' : d.isTor === false ? 'NÃO' : 'indeterminado';
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 300" width="680" height="300" role="img" aria-label="Geolocalização do cliente (estimativa)">
+  <rect width="680" height="300" rx="16" fill="#0a1224" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="36" y="38" font-family="system-ui, sans-serif" font-size="12" font-weight="800" fill="#a3e635" letter-spacing="1">GEOIP PRO • GEOLOCALIZAÇÃO DO CLIENTE (ESTIMATIVA)</text>
+  <text x="36" y="80" font-family="ui-monospace, monospace" font-size="26" font-weight="900" fill="#f8fafc">${campoSvg(d.ip, 45)}</text>
+  <text x="36" y="104" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#94a3b8">${campoSvg(local, 80)}</text>
+
+  <g font-family="system-ui, sans-serif" font-size="12" fill="#cbd5e1">
+    <text x="36" y="144">País: ${campoSvg(g.paisCodigo)}   Continente: ${campoSvg(g.continente)}</text>
+    <text x="36" y="166">Coordenadas: ${campoSvg(coords)}</text>
+    <text x="36" y="188">Fuso horário: ${campoSvg(g.fusoHorario)}</text>
+    <text x="36" y="210">ASN: ${campoSvg(r.asn)}   Organização: ${campoSvg(r.organizacao, 36)}</text>
+    <text x="36" y="232">Rede Tor: ${campoSvg(tor)}   Colo Cloudflare: ${campoSvg(cf.colo)}</text>
   </g>
 
-  <!-- Rodapé -->
-  <g transform="translate(36, 265)">
-    <rect width="608" height="45" rx="8" fill="#162032" stroke="#1e293b" stroke-width="1"/>
-    <text x="20" y="28" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#f8fafc">
-      🛡️ Ação Recomendada: <tspan fill="${corRisco}">${s.recomendacaoSeguranca || 'PERMITIR'}</tspan> • Fuso Horário: ${g.fusoHorario || 'America/Sao_Paulo'}
-    </text>
-  </g>
+  <text x="36" y="266" font-family="system-ui, sans-serif" font-size="10.5" fill="#64748b">Fonte: ${campoSvg(d.fonte)}. Estimativa sem garantia de precisão; não use como único sinal em casos críticos.</text>
 </svg>`;
 }

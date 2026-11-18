@@ -1,74 +1,142 @@
-# 🌐 GeoIP Pro API • Geolocalização & IP Threat Intelligence Anycast
+# GeoIP Pro — geolocalização estimada do cliente (Cloudflare `request.cf`)
 
-> **API e SDK Oficial de Alta Performance na Borda Cloudflare Anycast (<2ms) para Geolocalização de IPs IPv4/IPv6, Resolução de ASN, Detecção de Datacenter, VPNs, Nós de Saída Tor, Proxies Abertos e Geofencing por País.**
+> API e SDK que informam o que a **Cloudflare** sabe sobre o IP do **próprio cliente que faz a consulta**, lido de `request.cf` em um Cloudflare Worker. Nada é inventado: o que a Cloudflare não informa sai `null`.
 
-[![Status](https://img.shields.io/badge/Status-Produção%20Tier--1-success.svg)](#)
-[![Infra](https://img.shields.io/badge/Infra-Cloudflare%20Workers%20Anycast-orange.svg)](#)
-[![Latência](https://img.shields.io/badge/Latência-%3C2ms%20RAM%20Edge-blue.svg)](#)
-[![Auth](https://img.shields.io/badge/Auth-RFC%206750%20Bearer%20Token-emerald.svg)](#)
 [![License](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
 
 ---
 
-## 🧭 Visão Geral
+## ⚠️ Aviso de precisão
 
-O **GeoIP Pro** é um motor de inteligência de IP projetado para substituir provedores estrangeiros caros com latência sub-2ms Anycast direto da borda Cloudflare:
+Geolocalização por IP é uma **estimativa**, não uma ciência exata: nada vincula um endereço IP a um local físico, e os dados mudam com o tempo. A Cloudflare **não garante precisão** nem oferece SLA de precisão ou de atualização. **Não use como único sinal** em casos críticos ou de conformidade (por exemplo, restrições por estado/região).
 
-1. **Geolocalização Ultra-Rápida:** País, ISO-2, continente, estado/região, cidade, coordenadas (latitude/longitude), fuso horário IANA, offset UTC e moeda local.
-2. **Classificação de Rede & ASN:** Identifica Sistema Autônomo (ASN), nome do provedor (ISP) e tipo de conexão (Residencial, Móvel 4G/5G, Datacenter / VPS ou CDN).
-3. **Detecção de VPN, Tor e Proxies:** Alerta instantâneo quando uma requisição se origina de nós de saída da rede onion Tor, serviços de VPN comerciais ou proxies anônimos.
-4. **Threat Score & Avaliação de Risco (0 a 100):** Cálculo de risco ponderado com recomendação acionável de segurança (`PERMITIR`, `DESAFIO_INTERATIVO_TURNSTILE` ou `BLOQUEAR`).
-5. **Geofencing / Controle Geográfico:** Validação automática de permissão ou bloqueio de acesso por lista de países.
-6. **Detecção de IPs Privados & Bogons:** Reconhecimento imediato de IPs locais (RFC 1918, loopback, CGNAT) com risco nulo.
-7. **Renderizador Vetorial SVG de Telemetria:** Gera cards visuais em SVG com país, cidade, ASN e Threat Score.
+Fonte: <https://developers.cloudflare.com/network/ip-geolocation/>
 
 ---
 
-## 📦 Matriz de Planos & Vazão Contínua
+## Escopo atual
 
-| Plano | Limite RPM | Cota Diária | Prefixo de Chave | Latência |
-|---|---|---|---|---|
-| **Free / Sandbox** | 30 RPM | 500 req/dia | `geo_free_` | &lt; 5ms Anycast |
-| **Starter (24/7)** | 60 RPM | 86.400 req/dia (1 req/s) | `geo_start_` | &lt; 2ms Anycast |
-| **Pro** | 300 RPM | 250.000 req/dia (5 req/s) | `geo_pro_` | &lt; 1ms Anycast |
-| **Business** | 1.200 RPM | 1.000.000 req/dia (20 req/s) | `geo_biz_` | &lt; 1ms Anycast |
-| **Master Admin** | 3.000 RPM | Ilimitada (Bypass) | `geo_master_` | &lt; 1ms Anycast |
+Hoje a API é **somente geolocalização do cliente que consulta**. O IP vem de `cf-connecting-ip` e os dados vêm de `request.cf` ([documentação](https://developers.cloudflare.com/workers/runtime-apis/request/)).
+
+`request.cf` **não existe** no dashboard/Playground da Cloudflare nem em `wrangler dev` local sem cf. Sem ele, as rotas de dados respondem **HTTP 503** com `erro: "DADOS_CLOUDFLARE_INDISPONIVEIS"`. O comportamento com `request.cf` real **não foi testado em produção**: os testes automatizados usam objetos `cf` simulados apenas para validar o mapeamento.
 
 ---
 
-## 🚀 Endpoints REST
+## Status dos dados
 
-- `GET /api/ip/me`: Consulta geolocalização e sinais de risco do próprio IP da requisição.
-- `GET /api/ip/:ip`: Consulta geolocalização de qualquer IPv4 ou IPv6.
-- `POST /api/ip/geofencing`: Valida se o IP tem permissão de acesso segundo lista de países permitidos e bloqueados.
-- `GET /api/ip/asn/:asn`: Consulta metadados de Sistema Autônomo (ex: `AS15169`).
-- `GET /api/ip/:ip/card.svg`: Card vetorial SVG de telemetria de IP.
+| Dado | Fonte | Status |
+|---|---|---|
+| País (`paisCodigo`) | `request.cf.country` | Cloudflare. `XX` = sem dado → `null`; `T1` = Tor → `null` + `isTor: true` |
+| Nome do país (`paisNome`) | `Intl.DisplayNames('pt-BR')` da plataforma | Dado da plataforma; cai para o código se indisponível |
+| Continente, região, código da região, cidade, CEP | `continent`, `region`, `regionCode`, `city`, `postalCode` | Cloudflare; `null` quando ausente |
+| Latitude / longitude | `latitude`, `longitude` (texto → número se finito) | Cloudflare, estimativa; `null` se ausente ou não numérico |
+| Fuso horário | `timezone` | Cloudflare; `null` quando ausente |
+| Membro da UE (`ueMembro`) | `isEUCountry` | `true` só quando `"1"`; senão `null` |
+| ASN e organização | `asn`, `asOrganization` | Cloudflare; `AS<número>` só se `asn` for número |
+| Data center da Cloudflare | `colo` | Cloudflare |
+| `isTor` | `country === 'T1'` | Único sinal de Tor usado ([doc](https://developers.cloudflare.com/fundamentals/reference/http-headers/)); `null` se país ausente/`XX` |
+| `isPrivadoOuBogon` | Cálculo sobre o endereço (RFC 1918, loopback, link-local, CGNAT RFC 6598, IPv6 `::1`, ULA, link-local, IPv4-mapeado, etc.) | Determinístico, sem fonte externa |
+| Qualquer IP de terceiro / ASN arbitrário | — | **Não disponível** (HTTP 501) |
+| VPN, proxy, datacenter, nota de ameaça | — | **Não existe**: sem fonte verificada |
 
 ---
 
-## 💻 Uso do SDK Isomórfico
+## O que esta API NÃO faz (ainda)
+
+- **Não consulta IPs de terceiros nem ASNs arbitrários.** Não há fonte aprovada. As antigas rotas `GET /api/ip/:ip`, `/api/ip?ip=`, `/api/ip/:ip/card.svg` e `/api/ip/asn/:asn` foram removidas e respondem **501** `CONSULTA_DE_IP_ARBITRARIO_NAO_DISPONIVEL`. Alternativa em avaliação: **DB-IP Lite (CC BY 4.0)** — ainda não integrada; exige carregar a base MMDB/CSV (~120 MB) em R2/KV e atribuição ao DB-IP.com.
+- **Não detecta VPN, proxy nem datacenter** e **não calcula nota de ameaça** nem recomendação de segurança.
+- **Tor:** só o sinal `country = T1` da Cloudflare; não há lista própria de nós.
+- **Não mede nem promete latência.**
+- **Não há geofencing por IP informado:** só pelo país do cliente vindo do `request.cf`.
+
+---
+
+## Planos e limites
+
+| Plano | Limite RPM | Cota diária | Prefixo de chave |
+|---|---|---|---|
+| Free / Sandbox | 30 | 500 | `geo_free_` |
+| Starter | 60 | 86.400 | `geo_start_` |
+| Pro | 300 | 250.000 | `geo_pro_` |
+| Business | 1.200 | 1.000.000 | `geo_biz_` |
+| Master | 3.000 | Ilimitada | `geo_master_` |
+
+O limitador é **em memória, por instância (isolate) do Worker**: não é um contador global. Buckets expirados são varridos periodicamente e há teto de 10.000 entradas por mapa. Headers: `x-geoip-plan`, `x-geoip-ratelimit-limit`, `x-geoip-ratelimit-remaining`.
+
+---
+
+## Rotas
+
+| Rota | Descrição |
+|---|---|
+| `GET /`, `/health`, `/status`, `/api/ip/health` | Descreve exatamente o que a API faz e não faz |
+| `GET /api/ip/me` (ou `/api/ip/meu`) | Geolocalização estimada do cliente (503 sem `request.cf`) |
+| `GET\|POST /api/ip/geofencing` | Decisão por país do cliente; `permitidos`/`bloqueados` ISO-2 maiúsculos, máx. 50 |
+| `GET /api/ip/me/card.svg` | Card SVG do próprio cliente (campos escapados) |
+| `GET /api/ip/fontes` | Fontes, URLs de documentação, avisos e o que está em avaliação |
+| Demais rotas | 404 JSON |
+
+IP informado que não é o do cliente (`ip` no geofencing, rotas removidas): **501**. IP inválido: **400** `IP_INVALIDO`.
+
+### Exemplo de `/api/ip/me`
+
+```json
+{
+  "ok": true,
+  "ip": "<cf-connecting-ip>",
+  "versao": "IPv4",
+  "isPrivadoOuBogon": false,
+  "geolocalizacao": {
+    "paisCodigo": null, "paisNome": null, "continente": null, "regiao": null,
+    "regiaoCodigo": null, "cidade": null, "codigoPostal": null,
+    "latitude": null, "longitude": null, "fusoHorario": null, "ueMembro": null
+  },
+  "rede": { "asn": null, "organizacao": null },
+  "cloudflare": { "colo": null, "codigoPaisBruto": null },
+  "isTor": null,
+  "fonte": "Cloudflare request.cf",
+  "avisoPrecisao": "..."
+}
+```
+
+(Todos os campos acima voltam `null` quando a Cloudflare não os informa.)
+
+### Geofencing
+
+- `bloqueados` contém o país → **negar**.
+- `permitidos` não vazio e não contém o país → **negar**.
+- Caso contrário → **permitir**.
+- País ausente, `XX` ou `T1` (Tor) → `decisao: "INDETERMINADO"`, `acessoPermitido: null` (nem permite nem nega por chute).
+
+---
+
+## SDK
 
 ```javascript
 import { GeoIpPro } from 'geoip-pro';
 
-// 1. Configurar cliente
-GeoIpPro.configure({
-  apiKey: 'pnt_live_89f2a7...',
-  baseUrl: 'https://geoip.ponte.ozpro.com.br'
-});
+GeoIpPro.configure({ baseUrl: 'https://<seu-worker>', apiKey: process.env.GEOIP_API_KEY });
 
-// 2. Consultar próprio IP
-const me = await GeoIpPro.getMeuIp();
-console.log('Meu País:', me.geolocalizacao.paisNome);
-console.log('Threat Score:', me.segurancaETelemetria.threatScore);
+const me = await GeoIpPro.getMeuIp(); // lança Error útil em 429/501/503
+console.log(me.geolocalizacao.paisNome, me.avisoPrecisao);
 
-// 3. Consultar IP de cliente
-const ipData = await GeoIpPro.consultarIp('8.8.8.8');
-console.log('É Datacenter?', ipData.redeEAsn.isDatacenter);
+const gf = await GeoIpPro.verificarGeofencing({ permitidos: ['BR'], bloqueados: [] });
+console.log(gf.decisao, gf.acessoPermitido);
+```
+
+Métodos: `configure`, `getHealth`, `getMeuIp`, `verificarGeofencing`, `getIpCardSvgUrl`, `getFontes`. O `Error` lançado traz `status`, `codigo` e `resposta`.
+
+---
+
+## Desenvolvimento
+
+```powershell
+node test.js
+node scripts\security-guard.js
 ```
 
 ---
 
 ## 📄 Licença
 
-Distribuído sob licença MIT. Consulte o arquivo `LICENSE` para mais detalhes.
+MIT. Consulte `LICENSE`.

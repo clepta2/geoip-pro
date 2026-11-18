@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GeoIP Pro Studio — Geolocalização &amp; IP Threat Intelligence Anycast</title>
-  <meta name="description" content="Inteligência de IP, ASN, Detecção de Datacenter, VPN, Tor Exit Nodes e Geofencing na borda Cloudflare Anycast (<2ms).">
+  <title>GeoIP Pro — Geolocalização do cliente (Cloudflare request.cf)</title>
+  <meta name="description" content="Console da API GeoIP Pro: geolocalização estimada do cliente que consulta, usando Cloudflare request.cf.">
   <link rel="stylesheet" href="ponte-suite.css">
   <style>
     .ip-hero-card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 24px; margin-bottom: 20px; }
     .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 18px; }
     .kpi-box { background: var(--paper-elevated); padding: 14px; border-radius: var(--radius-md); border: 1px solid var(--line-light); text-align: center; }
-    .kpi-val { font-family: var(--font-mono); font-size: 22px; font-weight: 800; color: #10b981; margin-top: 4px; }
+    .kpi-val { font-family: var(--font-mono); font-size: 18px; font-weight: 800; color: #10b981; margin-top: 4px; word-break: break-word; }
   </style>
   <script>
     (function() {
@@ -21,7 +21,6 @@
 </head>
 <body>
 
-  <!-- Topbar Unificada Ponte API -->
   <header class="ponte-header">
     <div class="ponte-header-inner">
       <div class="ponte-brand-block">
@@ -42,7 +41,7 @@
         </div>
       </div>
       <div class="ponte-topbar-actions">
-        <span class="ponte-status-edge"><span class="ponte-status-dot"></span> Cloudflare Anycast &lt;2ms</span>
+        <span class="ponte-status-edge"><span class="ponte-status-dot"></span> Cloudflare request.cf</span>
         <button class="ponte-theme-btn" id="theme-toggle-btn">🌙</button>
       </div>
     </div>
@@ -51,150 +50,194 @@
   <main class="ponte-container">
     <div class="ponte-hero">
       <div class="ponte-badges-bar">
-        <span class="ponte-badge blue">● Geolocalização &lt;2ms</span>
-        <span class="ponte-badge amber">🛡️ Detecção de VPN &amp; Tor</span>
-        <span class="ponte-badge purple">🏢 ASN &amp; Datacenter Intel</span>
-        <span class="ponte-badge mint">⚡ 86.400 req/dia</span>
+        <span class="ponte-badge blue">● Geolocalização do cliente que consulta</span>
+        <span class="ponte-badge amber">Estimativa, sem garantia de precisão</span>
       </div>
-      <h1>GeoIP Pro Studio</h1>
-      <p>Inteligência de rede, resolução geográfica e auditoria de reputação de IP em tempo real. Identifique conexões de VPN, proxies abertos, datacenters e nós de saída Tor com latência sub-2ms na borda Anycast.</p>
+      <h1>GeoIP Pro</h1>
+      <p>Mostra o que a Cloudflare (<code>request.cf</code>) informa sobre o IP da <strong>sua própria conexão</strong>. Consulta de IP de terceiros ainda não está disponível.</p>
 
       <div style="margin-top:18px; display:flex; gap:10px; max-width:640px;">
-        <input type="text" id="input-ip" class="ponte-input" placeholder="Digite um IP IPv4 ou IPv6 (ex: 8.8.8.8, 1.1.1.1, 185.220.101.5)..." style="flex:1;">
-        <button class="ponte-btn" onclick="consultarIpUi()">🔍 Consultar IP</button>
-        <button class="ponte-btn secondary" onclick="consultarMeuIpUi()">Meu IP</button>
+        <button class="ponte-btn" id="btn-consultar">Consultar meu IP</button>
       </div>
     </div>
 
-    <!-- Card de Resultado Principal -->
+    <div id="aviso-precisao" class="ip-hero-card" style="font-size:13px; color:var(--muted);">⚠️ Geolocalização por IP é uma estimativa; a Cloudflare não garante precisão nem oferece SLA. Não use como único sinal em casos críticos ou de conformidade.</div>
+
     <div id="resultado-ip" class="ip-hero-card" style="display:none;"></div>
 
-    <!-- Geofencing Simulator -->
     <div class="ip-hero-card">
-      <h3 style="margin-top:0;">Simulador de Geofencing (Bloqueio Geográfico)</h3>
+      <h3 style="margin-top:0;">Geofencing pelo país do cliente</h3>
       <p style="color:var(--muted); font-size:13px; margin-bottom:16px;">
-        Audite se requisições originadas de determinados países seriam autorizadas ou bloqueadas pela política do seu sistema.
+        Avalia o país do <strong>seu</strong> acesso (vindo do <code>request.cf</code>) contra as listas abaixo. Códigos ISO-2 maiúsculos separados por vírgula (ex.: BR, PT). País ausente, <code>XX</code> ou Tor (<code>T1</code>) resulta em decisão indeterminada.
       </p>
       <div style="display:flex; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
-        <input type="text" id="gf-ip" class="ponte-input" placeholder="IP para testar (ex: 8.8.8.8)" value="8.8.8.8" style="flex:1; min-width:200px;">
-        <input type="text" id="gf-permitidos" class="ponte-input" placeholder="Países Permitidos (ex: BR, PT)" value="BR" style="width:160px;">
-        <button class="ponte-btn" onclick="testarGeofencingUi()">Auditar Geofencing</button>
+        <input type="text" id="gf-permitidos" class="ponte-input" placeholder="Permitidos (ex.: BR, PT)" style="flex:1; min-width:200px;">
+        <input type="text" id="gf-bloqueados" class="ponte-input" placeholder="Bloqueados (ex.: RU)" style="flex:1; min-width:200px;">
+        <button class="ponte-btn" id="btn-geofencing">Avaliar geofencing</button>
       </div>
       <div id="resultado-geofencing" style="display:none; padding:14px; border-radius:8px; border:1px solid var(--line);"></div>
     </div>
 
-    <!-- Card SVG Embed Preview -->
     <div class="ip-hero-card">
-      <h3 style="margin-top:0;">Card Vetorial SVG de Telemetria</h3>
-      <p style="color:var(--muted); font-size:13px; margin-bottom:14px;">Renderizado instantaneamente na borda Anycast:</p>
+      <h3 style="margin-top:0;">Card SVG do próprio cliente</h3>
       <div id="svg-preview" style="overflow-x:auto;">
-        <img id="img-svg-preview" src="/api/ip/200.189.112.5/card.svg" style="max-width:100%; border-radius:12px; border:1px solid var(--line);" alt="Card SVG">
+        <img id="img-svg-preview" alt="Card SVG de geolocalização do cliente" style="max-width:100%; border-radius:12px; border:1px solid var(--line); display:none;">
+        <div id="svg-status" style="color:var(--muted); font-size:13px;">Clique em "Consultar meu IP" para carregar.</div>
       </div>
+    </div>
+
+    <div class="ip-hero-card" style="font-size:13px; color:var(--muted);">
+      <h3 style="margin-top:0; color:var(--ink);">O que esta API não faz (ainda)</h3>
+      <ul style="margin:0; padding-left:18px;">
+        <li>Não consulta IPs de terceiros nem ASNs arbitrários (alternativa em avaliação: DB-IP Lite, CC BY 4.0, ainda não integrada).</li>
+        <li>Não detecta VPN, proxy nem datacenter e não calcula nota de ameaça.</li>
+        <li>Tor: somente o sinal <code>country = T1</code> informado pela Cloudflare.</li>
+      </ul>
     </div>
   </main>
 
-  <script type="module">
-    import { analisarIp, verificarGeofencing } from './ip-engine.js';
+  <script>
+    (function () {
+      const $ = (id) => document.getElementById(id);
 
-    window.consultarIpUi = function() {
-      const ip = (document.getElementById('input-ip').value || '').trim() || '200.189.112.5';
-      const sim = ip === '8.8.8.8' ? { country: 'US', city: 'Mountain View', asn: 15169, asOrganization: 'Google LLC' } :
-                  ip.startsWith('185.220.') ? { country: 'DE', city: 'Frankfurt', asn: 24940, asOrganization: 'Hetzner Tor Exit' } :
-                  { country: 'BR', city: 'São Paulo', asn: 27699, asOrganization: 'Claro Brasil' };
-
-      const res = analisarIp(ip, sim);
-      renderAnalise(res);
-    };
-
-    window.consultarMeuIpUi = function() {
-      document.getElementById('input-ip').value = '200.189.112.5';
-      consultarIpUi();
-    };
-
-    function renderAnalise(res) {
-      const card = document.getElementById('resultado-ip');
-      card.style.display = 'block';
-
-      if (!res.ok) {
-        card.innerHTML = `<div style="color:#ef4444; font-weight:700;">Erro: ${res.mensagem}</div>`;
-        return;
+      function el(tag, props, children) {
+        const e = document.createElement(tag);
+        Object.assign(e, props || {});
+        (children || []).forEach((c) => e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c));
+        return e;
       }
 
-      const g = res.geolocalizacao || {};
-      const r = res.redeEAsn || {};
-      const s = res.segurancaETelemetria || {};
-      const score = s.threatScore || 0;
-      const corScore = score >= 75 ? '#ef4444' : score >= 45 ? '#f59e0b' : '#10b981';
+      const mostra = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
 
-      card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px;">
-          <div>
-            <h2 style="margin:0; font-family:var(--font-mono); font-size:26px; color:var(--ink);">${res.ip}</h2>
-            <div style="color:var(--muted); font-size:13px; margin-top:4px;">
-              📍 ${g.cidade || 'Local'}, ${g.estadoRegiao || ''} • ${g.paisNome || 'Desconhecido'} (${g.paisCodigo || ''}) • ${g.continente || ''}
-            </div>
-          </div>
-          <div style="text-align:right;">
-            <span class="ponte-badge" style="background:${score >= 75 ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)'}; color:${corScore}; font-size:13px; font-weight:800;">
-              ${s.classificacaoRisco || 'CONFIÁVEL'}
-            </span>
-          </div>
-        </div>
+      async function chamar(caminho, opcoes) {
+        let resp;
+        try {
+          resp = await fetch(caminho, Object.assign({ headers: { Accept: 'application/json' } }, opcoes));
+        } catch (e) {
+          return { status: 0, corpo: { erro: 'FALHA_DE_REDE', mensagem: 'Não foi possível contatar a API.' } };
+        }
+        let corpo = null;
+        try { corpo = await resp.json(); } catch (_) { corpo = null; }
+        return { status: resp.status, corpo: corpo || {} };
+      }
 
-        <div class="kpi-row">
-          <div class="kpi-box">
-            <small style="color:var(--muted);">Threat Score</small>
-            <div class="kpi-val" style="color:${corScore};">${score}/100</div>
-          </div>
-          <div class="kpi-box">
-            <small style="color:var(--muted);">Sistema Autônomo (ASN)</small>
-            <div class="kpi-val" style="color:#60a5fa; font-size:18px;">${r.asn || 'AS13335'}</div>
-            <small style="color:var(--muted);">${(r.provedorOrg || '').slice(0, 18)}</small>
-          </div>
-          <div class="kpi-box">
-            <small style="color:var(--muted);">É Datacenter / VPS?</small>
-            <div class="kpi-val" style="color:${r.isDatacenter ? '#f59e0b' : '#10b981'}; font-size:18px;">${r.isDatacenter ? 'SIM' : 'NÃO'}</div>
-          </div>
-          <div class="kpi-box">
-            <small style="color:var(--muted);">É VPN / Tor / Proxy?</small>
-            <div class="kpi-val" style="color:${r.isVpnOuProxy ? '#ef4444' : '#10b981'}; font-size:18px;">${r.isVpnOuProxy ? 'SIM' : 'NÃO'}</div>
-          </div>
-        </div>
+      function mensagemDeErro(status, corpo) {
+        if (status === 503 && corpo.erro === 'DADOS_CLOUDFLARE_INDISPONIVEIS') {
+          return 'HTTP 503 — Dados da Cloudflare (request.cf) indisponíveis neste ambiente. Eles só existem no runtime real da Cloudflare (não no Playground nem em execução local sem cf). Nenhum dado foi inventado.';
+        }
+        if (status === 501) {
+          return 'HTTP 501 — Consulta de IP arbitrário não disponível. ' + mostra(corpo.mensagem);
+        }
+        if (status === 429) return 'HTTP 429 — Limite de requisições excedido. Tente novamente em instantes.';
+        return 'HTTP ' + status + ' — ' + mostra(corpo.mensagem || corpo.erro);
+      }
 
-        <div style="margin-top:16px; background:var(--paper-elevated); padding:12px 16px; border-radius:8px; border:1px solid var(--line-light); font-size:12.5px;">
-          🛡️ <strong>Ação Recomendada de Segurança:</strong> <span style="color:${corScore}; font-weight:700;">${s.recomendacaoSeguranca || 'PERMITIR'}</span> • 
-          Fuso Horário: <strong>${g.fusoHorario || 'UTC'}</strong> • Moeda: <strong>${g.moedaLocal?.codigo || 'BRL'} (${g.moedaLocal?.simbolo || 'R$'})</strong>
-        </div>
-      `;
+      function kpi(rotulo, valor, detalhe) {
+        return el('div', { className: 'kpi-box' }, [
+          el('small', { style: 'color:var(--muted);', textContent: rotulo }),
+          el('div', { className: 'kpi-val', textContent: mostra(valor) }),
+          el('small', { style: 'color:var(--muted);', textContent: detalhe || '' })
+        ]);
+      }
 
-      document.getElementById('img-svg-preview').src = `/api/ip/${res.ip}/card.svg`;
-    }
+      function erroBox(alvo, status, corpo) {
+        alvo.style.display = 'block';
+        alvo.replaceChildren(el('div', { style: 'color:#ef4444; font-weight:700;', textContent: 'Erro: ' + mensagemDeErro(status, corpo) }));
+      }
 
-    window.testarGeofencingUi = function() {
-      const ip = document.getElementById('gf-ip').value || '8.8.8.8';
-      const permitidos = document.getElementById('gf-permitidos').value.split(',').map(s => s.trim());
-      const pCod = ip === '8.8.8.8' ? 'US' : 'BR';
-      const fence = verificarGeofencing(pCod, permitidos);
+      async function consultar() {
+        const card = $('resultado-ip');
+        card.style.display = 'block';
+        card.replaceChildren(el('div', { style: 'color:var(--muted);', textContent: 'Consultando…' }));
 
-      const div = document.getElementById('resultado-geofencing');
-      div.style.display = 'block';
-      div.style.background = fence.acessoPermitido ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)';
-      div.style.borderColor = fence.acessoPermitido ? '#10b981' : '#ef4444';
-      div.innerHTML = `
-        <strong style="color:${fence.acessoPermitido ? '#10b981' : '#ef4444'};">
-          ${fence.acessoPermitido ? '✓ ACESSO AUTORIZADO' : '✗ ACESSO BLOQUEADO'}
-        </strong>: ${fence.motivo} (País do IP: ${pCod})
-      `;
-    };
+        const { status, corpo } = await chamar('/api/ip/me');
+        if (corpo.avisoPrecisao) $('aviso-precisao').textContent = '⚠️ ' + corpo.avisoPrecisao;
 
-    document.getElementById('theme-toggle-btn').addEventListener('click', () => {
-      const curr = document.documentElement.getAttribute('data-theme') || 'dark';
-      const next = curr === 'dark' ? 'light' : 'dark';
-      document.documentElement.setAttribute('data-theme', next);
-      localStorage.setItem('ponte.theme', next);
-    });
+        if (status !== 200 || !corpo.ok) {
+          erroBox(card, status, corpo);
+          carregarSvg(false);
+          return;
+        }
 
-    consultarMeuIpUi();
+        const g = corpo.geolocalizacao || {};
+        const r = corpo.rede || {};
+        const local = [g.cidade, g.regiao, g.paisNome].filter(Boolean).join(', ') || 'Localização não informada pela Cloudflare';
+        const coords = g.latitude !== null && g.longitude !== null ? g.latitude + ', ' + g.longitude : null;
+        const tor = corpo.isTor === true ? 'SIM (country=T1)' : corpo.isTor === false ? 'NÃO' : 'indeterminado';
+
+        card.replaceChildren(
+          el('h2', { style: 'margin:0; font-family:var(--font-mono); font-size:26px; color:var(--ink);', textContent: mostra(corpo.ip) }),
+          el('div', { style: 'color:var(--muted); font-size:13px; margin-top:4px;', textContent: '📍 ' + local + (g.paisCodigo ? ' (' + g.paisCodigo + ')' : '') + ' • ' + mostra(g.continente) }),
+          el('div', { className: 'kpi-row' }, [
+            kpi('País', g.paisCodigo, g.paisNome || ''),
+            kpi('Coordenadas (estimadas)', coords, 'CEP: ' + mostra(g.codigoPostal)),
+            kpi('Fuso horário', g.fusoHorario),
+            kpi('ASN', r.asn, r.organizacao || ''),
+            kpi('Rede Tor (country=T1)', tor),
+            kpi('IP privado/bogon', corpo.isPrivadoOuBogon === null ? null : corpo.isPrivadoOuBogon ? 'SIM' : 'NÃO'),
+            kpi('Colo Cloudflare', corpo.cloudflare && corpo.cloudflare.colo)
+          ]),
+          el('div', { style: 'margin-top:12px; font-size:12px; color:var(--muted);', textContent: 'Fonte: ' + mostra(corpo.fonte) })
+        );
+        carregarSvg(true);
+      }
+
+      function carregarSvg(ok) {
+        const img = $('img-svg-preview');
+        const st = $('svg-status');
+        if (!ok) {
+          img.style.display = 'none';
+          st.style.display = 'block';
+          st.textContent = 'Card indisponível: a consulta de geolocalização falhou.';
+          return;
+        }
+        img.onload = () => { img.style.display = 'block'; st.style.display = 'none'; };
+        img.onerror = () => { img.style.display = 'none'; st.style.display = 'block'; st.textContent = 'Não foi possível carregar o card SVG.'; };
+        img.src = '/api/ip/me/card.svg?t=' + Date.now();
+      }
+
+      async function geofencing() {
+        const alvo = $('resultado-geofencing');
+        alvo.style.display = 'block';
+        alvo.style.background = '';
+        alvo.style.borderColor = 'var(--line)';
+        alvo.replaceChildren(el('span', { style: 'color:var(--muted);', textContent: 'Avaliando…' }));
+
+        const lista = (id) => $(id).value.split(',').map((s) => s.trim()).filter(Boolean);
+        const { status, corpo } = await chamar('/api/ip/geofencing', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ permitidos: lista('gf-permitidos'), bloqueados: lista('gf-bloqueados') })
+        });
+
+        if (status !== 200 || !corpo.ok) {
+          alvo.style.background = 'rgba(239,68,68,0.1)';
+          alvo.style.borderColor = '#ef4444';
+          alvo.replaceChildren(el('strong', { style: 'color:#ef4444;', textContent: 'Erro: ' + mensagemDeErro(status, corpo) }));
+          return;
+        }
+
+        const cor = corpo.acessoPermitido === true ? '#10b981' : corpo.acessoPermitido === false ? '#ef4444' : '#f59e0b';
+        const rotulo = corpo.acessoPermitido === true ? '✓ ACESSO PERMITIDO' : corpo.acessoPermitido === false ? '✗ ACESSO NEGADO' : '? INDETERMINADO';
+        alvo.style.background = cor + '1a';
+        alvo.style.borderColor = cor;
+        alvo.replaceChildren(
+          el('strong', { style: 'color:' + cor + ';', textContent: rotulo }),
+          document.createTextNode(': ' + mostra(corpo.motivo) + ' (país: ' + mostra(corpo.paisCodigo) + ')')
+        );
+      }
+
+      $('btn-consultar').addEventListener('click', consultar);
+      $('btn-geofencing').addEventListener('click', geofencing);
+      $('theme-toggle-btn').addEventListener('click', () => {
+        const curr = document.documentElement.getAttribute('data-theme') || 'dark';
+        const next = curr === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('ponte.theme', next);
+      });
+
+      consultar();
+    })();
   </script>
 </body>
 </html>

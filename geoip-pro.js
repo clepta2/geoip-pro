@@ -1,8 +1,11 @@
 /**
  * geoip-pro.js
- * SDK Oficial para Node.js, Browser e Edge Runtimes
- * GeoIP Pro API — Anycast Edge IP Intelligence & Geolocation
- * 
+ * SDK para Node.js, navegador e runtimes de borda.
+ *
+ * Só expõe o que a API realmente faz: geolocalização do cliente que consulta
+ * (Cloudflare request.cf), geofencing por país do cliente, card SVG e fontes.
+ * Consulta de IP/ASN arbitrário NÃO existe (a API responde 501).
+ *
  * @license MIT
  * @see https://github.com/clepta2/geoip-pro
  */
@@ -12,7 +15,6 @@ export class GeoIpPro {
   static apiKey = '';
 
   /**
-   * Configura o cliente global com URL base e chave de autenticação
    * @param {Object} config - { apiKey?: string, baseUrl?: string }
    */
   static configure(config = {}) {
@@ -20,99 +22,77 @@ export class GeoIpPro {
     if (config.apiKey) this.apiKey = config.apiKey;
   }
 
-  /**
-   * Headers padrão para requisição com autenticação RFC 6750
-   * @private
-   */
+  /** @private */
   static _getHeaders() {
-    const headers = {
-      'Accept': 'application/json',
-      'User-Agent': 'GeoIpPro-SDK/1.0.0'
-    };
+    const headers = { Accept: 'application/json' };
     if (this.apiKey) {
-      headers['Authorization'] = `Bearer ${this.apiKey}`;
+      headers.Authorization = `Bearer ${this.apiKey}`;
       headers['x-api-key'] = this.apiKey;
     }
     return headers;
   }
 
-  /**
-   * Consulta a telemetria e integridade do cluster Anycast
-   * @returns {Promise<Object>}
-   */
-  static async getHealth() {
-    const resp = await fetch(`${this.baseUrl}/api/ip/health`, {
-      method: 'GET',
-      headers: this._getHeaders()
-    });
-    if (!resp.ok) throw new Error(`Erro ao consultar healthcheck: HTTP ${resp.status}`);
-    return await resp.json();
+  /** @private */
+  static async _requisitar(caminho, opcoes = {}) {
+    const resp = await fetch(`${this.baseUrl}${caminho}`, { method: 'GET', ...opcoes });
+    let corpo = null;
+    try {
+      corpo = await resp.json();
+    } catch (_) {
+      corpo = null;
+    }
+
+    if (resp.ok) return corpo;
+
+    const detalhe = corpo && (corpo.mensagem || corpo.message || corpo.erro || corpo.error);
+    let mensagem;
+    if (resp.status === 503 && corpo && corpo.erro === 'DADOS_CLOUDFLARE_INDISPONIVEIS') {
+      mensagem = `Dados do Cloudflare (request.cf) indisponíveis neste ambiente (HTTP 503). ${detalhe || ''}`.trim();
+    } else if (resp.status === 501) {
+      mensagem = `Consulta de IP arbitrário não disponível (HTTP 501). ${detalhe || ''}`.trim();
+    } else if (resp.status === 429) {
+      mensagem = `Limite de requisições excedido (HTTP 429). ${detalhe || ''}`.trim();
+    } else {
+      mensagem = `Erro na API GeoIP Pro (HTTP ${resp.status}). ${detalhe || ''}`.trim();
+    }
+
+    const erro = new Error(mensagem);
+    erro.status = resp.status;
+    erro.codigo = corpo && (corpo.erro || corpo.error) ? corpo.erro || corpo.error : null;
+    erro.resposta = corpo;
+    throw erro;
+  }
+
+  /** Descrição honesta do que a API faz e não faz. */
+  static getHealth() {
+    return this._requisitar('/api/ip/health', { headers: this._getHeaders() });
+  }
+
+  /** Geolocalização estimada do cliente que faz a chamada (Cloudflare request.cf). */
+  static getMeuIp() {
+    return this._requisitar('/api/ip/me', { headers: this._getHeaders() });
   }
 
   /**
-   * Consulta geolocalização e sinais de risco do próprio IP da conexão
-   * @returns {Promise<Object>}
+   * Geofencing pelo país do cliente. Não aceita IP de terceiros.
+   * @param {Object} options - { permitidos?: string[], bloqueados?: string[] } (ISO-2 maiúsculos, máx. 50)
    */
-  static async getMeuIp() {
-    const resp = await fetch(`${this.baseUrl}/api/ip/me`, {
-      method: 'GET',
-      headers: this._getHeaders()
-    });
-    if (!resp.ok) throw new Error(`Erro ao consultar próprio IP: HTTP ${resp.status}`);
-    return await resp.json();
-  }
-
-  /**
-   * Consulta qualquer endereço IPv4 ou IPv6 arbitrário
-   * @param {string} ip
-   * @returns {Promise<Object>}
-   */
-  static async consultarIp(ip) {
-    const resp = await fetch(`${this.baseUrl}/api/ip/${encodeURIComponent(ip)}`, {
-      method: 'GET',
-      headers: this._getHeaders()
-    });
-    if (!resp.ok) throw new Error(`Erro ao consultar IP (${ip}): HTTP ${resp.status}`);
-    return await resp.json();
-  }
-
-  /**
-   * Verifica se o IP tem permissão de acesso segundo regras de Geofencing
-   * @param {Object} options - { ip?: string, permitidos?: string[], bloqueados?: string[] }
-   * @returns {Promise<Object>}
-   */
-  static async verificarGeofencing(options = {}) {
-    const resp = await fetch(`${this.baseUrl}/api/ip/geofencing`, {
+  static verificarGeofencing(options = {}) {
+    return this._requisitar('/api/ip/geofencing', {
       method: 'POST',
       headers: { ...this._getHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(options)
     });
-    if (!resp.ok) throw new Error(`Erro ao verificar Geofencing: HTTP ${resp.status}`);
-    return await resp.json();
   }
 
-  /**
-   * Obtém a URL do Card SVG de Telemetria de IP
-   * @param {string} [ip]
-   * @returns {string}
-   */
-  static getIpCardSvgUrl(ip) {
-    const segment = ip ? `${encodeURIComponent(ip)}/card.svg` : 'card.svg';
-    return `${this.baseUrl}/api/ip/${segment}`;
+  /** URL do card SVG do próprio cliente. */
+  static getIpCardSvgUrl() {
+    return `${this.baseUrl}/api/ip/me/card.svg`;
   }
 
-  /**
-   * Consulta informações de um Sistema Autônomo (ASN)
-   * @param {string} asn - Ex: 'AS15169', 'AS13335'
-   * @returns {Promise<Object>}
-   */
-  static async consultarAsn(asn) {
-    const resp = await fetch(`${this.baseUrl}/api/ip/asn/${encodeURIComponent(asn)}`, {
-      method: 'GET',
-      headers: this._getHeaders()
-    });
-    if (!resp.ok) throw new Error(`Erro ao consultar ASN (${asn}): HTTP ${resp.status}`);
-    return await resp.json();
+  /** Fontes de dados, documentação e avisos de precisão. */
+  static getFontes() {
+    return this._requisitar('/api/ip/fontes', { headers: this._getHeaders() });
   }
 }
 

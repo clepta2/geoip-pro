@@ -7,8 +7,8 @@ workers_dev = true
 enabled = true
 
 [vars]
-SERVICE_NAME = "GeoIP Pro Anycast API"
+SERVICE_NAME = "GeoIP Pro API — geolocalização do cliente via Cloudflare request.cf"
 ENVIRONMENT = "production"
 GITHUB_REPO = "clepta2/geoip-pro"
 DOCS_URL = "https://github.com/clepta2/geoip-pro"
-API_VERSION = "1.0.0"
+API_VERSION = "2.0.0"
