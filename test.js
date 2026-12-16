@@ -47,8 +47,9 @@ function verdade(cond, msg = 'condição falsa') {
 }
 
 let contadorChave = 0;
-// Cada requisição usa uma chave de API própria para não esbarrar no rate limit entre testes.
-function requisicao(caminho, { metodo = 'GET', corpo, cf, ip = '203.0.113.9', chave } = {}) {
+// Cada requisição usa um IP próprio para não esbarrar no rate limit entre testes (cota é por IP; chave não eleva plano).
+function requisicao(caminho, { metodo = 'GET', corpo, cf, ip, chave } = {}) {
+  if (ip === undefined) ip = `203.0.${Math.floor(++contadorChave / 250)}.${(contadorChave % 250) + 1}`;
   const headers = new Headers({ 'x-api-key': chave || `geo_free_teste_${++contadorChave}` });
   if (ip) headers.set('cf-connecting-ip', ip);
   if (corpo !== undefined) headers.set('Content-Type', 'application/json');
@@ -299,7 +300,7 @@ await teste('escaparXml remove controles inválidos', () => {
 console.log('\nworker — rotas de dados');
 
 await teste('/api/ip/me com cf → 200 e mapeamento', async () => {
-  const r = await chamar('/api/ip/me', { cf: CF_COMPLETO });
+  const r = await chamar('/api/ip/me', { cf: CF_COMPLETO, ip: '203.0.113.9' });
   igual(r.status, 200);
   igual(r.corpo.ok, true);
   igual(r.corpo.ip, '203.0.113.9');
@@ -409,8 +410,8 @@ await teste('geofencing com ip de terceiro (GET e POST) → 501', async () => {
   verificar501(await chamar('/api/ip/geofencing', { metodo: 'POST', corpo: { ip: '198.51.100.77' }, cf: CF_COMPLETO }), 'POST');
 });
 await teste('geofencing com ip igual ao do cliente (inclusive IPv6 equivalente) é aceito', async () => {
-  igual((await chamar('/api/ip/geofencing?ip=203.0.113.9', { cf: CF_COMPLETO })).status, 200);
-  igual((await chamar('/api/ip/geofencing', { metodo: 'POST', corpo: { ip: '::ffff:203.0.113.9' }, cf: CF_COMPLETO })).status, 200);
+  igual((await chamar('/api/ip/geofencing?ip=203.0.113.9', { cf: CF_COMPLETO, ip: '203.0.113.9' })).status, 200);
+  igual((await chamar('/api/ip/geofencing', { metodo: 'POST', corpo: { ip: '::ffff:203.0.113.9' }, cf: CF_COMPLETO, ip: '203.0.113.9' })).status, 200);
   igual((await chamar('/api/ip/geofencing', { metodo: 'POST', corpo: { ip: '2001:db8::1' }, ip: '2001:0db8:0:0:0:0:0:1', cf: CF_COMPLETO })).status, 200);
 });
 await teste('IP malformado → 400 IP_INVALIDO', async () => {
@@ -480,16 +481,16 @@ await teste('429 ao exceder RPM do plano free (worker)', async () => {
   const chave = 'geo_free_limite_rpm';
   let ultimo;
   for (let i = 0; i < 30; i++) {
-    ultimo = await chamar('/api/ip/health', { chave });
+    ultimo = await chamar('/api/ip/health', { chave, ip: '198.51.100.200' });
     igual(ultimo.status, 200, `req ${i + 1}`);
   }
-  const bloqueada = await chamar('/api/ip/health', { chave });
+  const bloqueada = await chamar('/api/ip/health', { chave, ip: '198.51.100.200' });
   igual(bloqueada.status, 429);
   igual(bloqueada.corpo.error, 'RATE_LIMIT_EXCEEDED');
   verdade(Number(bloqueada.headers.get('retry-after')) >= 1);
 });
-await teste('prefixos de chave mapeiam planos', async () => {
-  const mapa = { geo_start_x1: 'starter', geo_pro_x1: 'pro', geo_biz_x1: 'business', geo_master_x1: 'master', pnt_pro_x1: 'pro', qualquer_x1: 'free' };
+await teste('prefixos de chave NAO elevam plano (cota unica gratuita)', async () => {
+  const mapa = { geo_start_x1: 'free', geo_pro_x1: 'free', geo_biz_x1: 'free', geo_master_x1: 'free', pnt_pro_x1: 'free', qualquer_x1: 'free' };
   for (const [chave, plano] of Object.entries(mapa)) {
     const r = await chamar('/api/ip/health', { chave });
     igual(r.headers.get('x-geoip-plan'), plano, chave);
