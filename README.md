@@ -140,3 +140,12 @@ node scripts\security-guard.js
 ## 📄 Licença
 
 MIT. Consulte `LICENSE`.
+
+
+## Estado e fonte (2026-12-15)
+
+- Fonte única: `request.cf` da Cloudflare (geolocalização estimada do
+  próprio cliente que consulta). IP arbitrário responde 501; sem detecção
+  de VPN/proxy/datacenter. Respostas pessoais com `no-store`.
+- Sem chave obrigatória; cota gratuita por IP (chave não eleva plano);
+  escrita recusada (405). Worker ainda não publicado em conta localizada.

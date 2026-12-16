@@ -32,15 +32,11 @@ const CORS_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'X-Ponte-Version': '3.0.0'
+  'X-API-Version': '2.0.0'
 };
 
 const PLANOS_CONFIG = {
-  free: { nome: 'Free / Sandbox', rpm: 30, cotaDiaria: 500, prefixo: 'geo_free_' },
-  starter: { nome: 'Starter 86.400 (1 req/s)', rpm: 60, cotaDiaria: 86400, prefixo: 'geo_start_' },
-  pro: { nome: 'Pro (5 req/s)', rpm: 300, cotaDiaria: 250000, prefixo: 'geo_pro_' },
-  business: { nome: 'Business (20 req/s)', rpm: 1200, cotaDiaria: 1000000, prefixo: 'geo_biz_' },
-  master: { nome: 'Master Admin (Bypass)', rpm: 3000, cotaDiaria: Infinity, prefixo: 'geo_master_' }
+  free: { nome: 'Free / Sandbox', rpm: 30, cotaDiaria: 500, prefixo: 'geo_free_' }
 };
 
 const limiter = criarRateLimiter({ maxEntradas: 10000, intervaloLimpezaMs: 60 * 1000 });
@@ -58,35 +54,10 @@ const ALTERNATIVA_EM_AVALIACAO =
 const MAX_CORPO_BYTES = 8 * 1024;
 
 function resolverPlanoEChave(request) {
-  const authHeader = request.headers.get('Authorization') || '';
-  const xApiKey = request.headers.get('x-api-key') || '';
-  const url = new URL(request.url);
-  const queryKey = url.searchParams.get('key') || url.searchParams.get('api_key') || '';
-
-  let token = '';
-  if (authHeader.startsWith('Bearer ')) token = authHeader.slice(7).trim();
-  else if (xApiKey) token = xApiKey.trim();
-  else if (queryKey) token = queryKey.trim();
-  token = token.slice(0, 128);
-
-  if (!token) {
-    const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || 'anonymous_ip';
-    return { plano: 'free', keyId: `ip_${clientIp}`, config: PLANOS_CONFIG.free, isAnonymous: true };
-  }
-
-  if (token.startsWith('geo_master_') || token.startsWith('pnt_master_')) {
-    return { plano: 'master', keyId: token, config: PLANOS_CONFIG.master, isAnonymous: false };
-  }
-  if (token.startsWith('geo_biz_') || token.startsWith('pnt_biz_')) {
-    return { plano: 'business', keyId: token, config: PLANOS_CONFIG.business, isAnonymous: false };
-  }
-  if (token.startsWith('geo_pro_') || token.startsWith('pnt_pro_')) {
-    return { plano: 'pro', keyId: token, config: PLANOS_CONFIG.pro, isAnonymous: false };
-  }
-  if (token.startsWith('geo_start_') || token.startsWith('pnt_start_')) {
-    return { plano: 'starter', keyId: token, config: PLANOS_CONFIG.starter, isAnonymous: false };
-  }
-  return { plano: 'free', keyId: token, config: PLANOS_CONFIG.free, isAnonymous: false };
+  // Sem chave obrigatoria e sem elevacao por prefixo: qualquer chave enviada
+  // e ignorada e a cota e sempre a gratuita, por IP do cliente.
+  const clientIp = request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || 'anonymous_ip';
+  return { plano: 'free', keyId: `ip_${clientIp}`, config: PLANOS_CONFIG.free, isAnonymous: true };
 }
 
 function json(corpo, status, extras = {}) {
