@@ -2,7 +2,7 @@
 
 > API e SDK que informam o que a **Cloudflare** sabe sobre o IP do **próprio cliente que faz a consulta**, lido de `request.cf` em um Cloudflare Worker. Nada é inventado: o que a Cloudflare não informa sai `null`.
 
-[![License](https://img.shields.io/badge/License-MIT-purple.svg)](LICENSE)
+[![License: Proprietary](https://img.shields.io/badge/License-Propriet%C3%A1ria-red.svg)](LICENSE)
 
 ---
 
@@ -139,7 +139,7 @@ node scripts\security-guard.js
 
 ## 📄 Licença
 
-MIT. Consulte `LICENSE`.
+Proprietária — todos os direitos reservados. Veja [LICENSE](LICENSE). Copyright (c) 2026 clepta2.
 
 
 ## Estado e fonte (2026-12-15)
